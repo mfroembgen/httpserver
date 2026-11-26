@@ -145,13 +145,15 @@ func (lc *logCall) prepare(ginCtx *gin.Context) {
 }
 
 func getIpFields(ginCtx *gin.Context, ipReader ipread.Reader) (map[string]any, error) {
-	clientIp, err := ResolveClientIP(ginCtx.Request, ForwardedIp)
-	if err != nil {
+	var clientIp string
+	var remoteIp string
+	var err error
+
+	if clientIp, err = ResolveClientIP(ginCtx.Request, ForwardedIp); err != nil {
 		return nil, err
 	}
 
-	remoteIp, err := ResolveClientIP(ginCtx.Request, RemoteIp)
-	if err != nil {
+	if remoteIp, err = ResolveClientIP(ginCtx.Request, RemoteIp); err != nil {
 		return nil, err
 	}
 

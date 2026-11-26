@@ -10,18 +10,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestResolveClientIP(t *testing.T) {
+type clientIpTestCase struct {
+	trustedCIDRs  []string
+	remoteAddr    string
+	forwardedFor  []string
+	realIP        string
+	wantRemote    string
+	wantForwarded string
+	wantErr       bool
+}
+
+type ipTypeEntry struct {
+	name  string
+	value IpType
+	want  string
+}
+
+func getClientIpTestCases() map[string]clientIpTestCase {
 	trustedProxies := []string{"40.40.40.40/32", "30.30.30.30/32", "2001:db8:ffff::/48"}
 
-	testCases := map[string]struct {
-		trustedCIDRs  []string
-		remoteAddr    string
-		forwardedFor  []string
-		realIP        string
-		wantRemote    string
-		wantForwarded string
-		wantErr       bool
-	}{
+	testCases := map[string]clientIpTestCase{
 		"trusted proxy chain": {
 			trustedCIDRs:  trustedProxies,
 			forwardedFor:  []string{"  20.20.20.20, 30.30.30.30  "},
@@ -219,51 +227,56 @@ func TestResolveClientIP(t *testing.T) {
 			wantErr:      true,
 		},
 	}
+	return testCases
+}
+
+func TestResolveClientIP(t *testing.T) {
+	testCases := getClientIpTestCases()
 
 	for name, tc := range testCases {
 		t.Run(name, func(t *testing.T) {
-			req := requestForClientIPTest(t)
-			for _, value := range tc.forwardedFor {
-				req.Header.Add(HeaderXForwardedFor, value)
-			}
-			if tc.realIP != "" {
-				req.Header.Set(HeaderXRealIP, tc.realIP)
-			}
-			if tc.remoteAddr != "" {
-				req.RemoteAddr = tc.remoteAddr
+			tc.run(t)
+		})
+	}
+}
+
+func (tc clientIpTestCase) run(t *testing.T) {
+	req := requestForClientIPTest(t)
+	for _, value := range tc.forwardedFor {
+		req.Header.Add(HeaderXForwardedFor, value)
+	}
+	if tc.realIP != "" {
+		req.Header.Set(HeaderXRealIP, tc.realIP)
+	}
+	if tc.remoteAddr != "" {
+		req.RemoteAddr = tc.remoteAddr
+	}
+
+	// Exercise the middleware that supplies the resolver's trust configuration.
+	if tc.trustedCIDRs != nil {
+		middleware, err := NewSetTrustedProxiesMiddleware(tc.trustedCIDRs)
+		require.NoError(t, err)
+		ginCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ginCtx.Request = req
+		middleware(ginCtx)
+		req = ginCtx.Request
+	}
+
+	for _, ipType := range []ipTypeEntry{
+		{name: "RemoteIp", value: RemoteIp, want: tc.wantRemote},
+		{name: "ForwardedIp", value: ForwardedIp, want: tc.wantForwarded},
+	} {
+		t.Run(ipType.name, func(t *testing.T) {
+			got, err := ResolveClientIP(req, ipType.value)
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Empty(t, got)
+
+				return
 			}
 
-			// Exercise the middleware that supplies the resolver's trust configuration.
-			if tc.trustedCIDRs != nil {
-				middleware, err := NewSetTrustedProxiesMiddleware(tc.trustedCIDRs)
-				require.NoError(t, err)
-				ginCtx, _ := gin.CreateTestContext(httptest.NewRecorder())
-				ginCtx.Request = req
-				middleware(ginCtx)
-				req = ginCtx.Request
-			}
-
-			for _, ipType := range []struct {
-				name  string
-				value IpType
-				want  string
-			}{
-				{name: "RemoteIp", value: RemoteIp, want: tc.wantRemote},
-				{name: "ForwardedIp", value: ForwardedIp, want: tc.wantForwarded},
-			} {
-				t.Run(ipType.name, func(t *testing.T) {
-					got, err := ResolveClientIP(req, ipType.value)
-					if tc.wantErr {
-						require.Error(t, err)
-						assert.Empty(t, got)
-
-						return
-					}
-
-					require.NoError(t, err)
-					assert.Equal(t, ipType.want, got)
-				})
-			}
+			require.NoError(t, err)
+			assert.Equal(t, ipType.want, got)
 		})
 	}
 }

@@ -11,8 +11,10 @@ import (
 type trustedProxiesKey struct{}
 
 func NewSetTrustedProxiesMiddleware(trustedProxies []string) (gin.HandlerFunc, error) {
-	parsed, err := parseCIDRs(trustedProxies)
-	if err != nil {
+	var parsed []*net.IPNet
+	var err error
+
+	if parsed, err = parseCIDRs(trustedProxies); err != nil {
 		return nil, fmt.Errorf("error parsing trusted proxies: %w", err)
 	}
 
